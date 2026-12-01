@@ -46,7 +46,10 @@ var claims = []consumerClaim{
 		requires: []string{
 			"github.com/Ben-guanzhi/dbcore",
 			"github.com/Ben-guanzhi/dbcore/sqltext",
-			"github.com/Ben-guanzhi/dbcore/keyset",
+			// 2026-11-29 起 keyset 算法经 L2 host-sdk 间接消费（06661e2）：
+			// TableProGo internal/paging 是 host-sdk 的薄适配，不再直接 import
+			// dbcore/keyset。断言随之更新——内核消费事实仍在，只是多了一层平台服务。
+			"github.com/Ben-guanzhi/host-sdk/paging",
 			"github.com/Ben-guanzhi/dbcore/mysql",
 			"github.com/Ben-guanzhi/dbcore/postgres",
 			"github.com/Ben-guanzhi/dbcore/mssql",
@@ -54,9 +57,9 @@ var claims = []consumerClaim{
 			"github.com/Ben-guanzhi/dbcore/sqlite",
 			"github.com/Ben-guanzhi/dbcore/redis",
 		},
-		// keyset = P1-7：表浏览键集分页算法经 internal/paging 适配层消费内核
-		// dbcore/keyset（适配层不得长出引擎知识）。
-		requiresSymbols: []string{"dbcore.SQLDriver", "dbcore.SQLTxDriver", "keyset.Keys"},
+		// keyset = P1-7：表浏览键集分页算法上移内核，经 host-sdk/paging 间接消费
+		//（适配层不得长出引擎知识）。
+		requiresSymbols: []string{"dbcore.SQLDriver", "dbcore.SQLTxDriver", "hostpaging.Keys"},
 	},
 	{
 		name: "fynequery",
