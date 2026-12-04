@@ -1,0 +1,106 @@
+# 驱动矩阵 rig（v3 #5）：容器化真机驱动回归。
+#
+# 为什么需要它：live 驱动测试长期 env-gated skip，12 个驱动的真实行为从未被
+# 持续验证——报告只能「如实标注」哪些没测。这个 rig 把「能容器化的驱动」变成
+# nightly 真跑，并把「不能容器化的」写成书面 skip 理由，而不是默默不测。
+#
+# 设计要点：
+#   - 只起服务，不跑测试。测试由 workflow 里的 go test 发起，rig 只负责
+#     「有可连的数据库」。
+#   - 端口固定映射到高位，避免与开发者本机常见端口冲突。
+#   - healthcheck 是必需的：容器 ready 与进程启动是两件事，缺了 healthcheck
+#     测试会在数据库还没接受连接时就开始，产生随机失败。
+#   - 不用 volumes 持久化：每次 nightly 都要干净库，残留状态会让「上次失败
+#     留下的表」污染本次断言。
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: polydb
+      POSTGRES_PASSWORD: polydb
+      POSTGRES_DB: polydb_test
+    ports: ["55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polydb -d polydb_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: polydb
+      MYSQL_DATABASE: polydb_test
+      MYSQL_USER: polydb
+      MYSQL_PASSWORD: polydb
+    ports: ["53306:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-upolydb", "-ppolydb"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["56379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_USER: polydb
+      CLICKHOUSE_PASSWORD: polydb
+      CLICKHOUSE_DB: polydb_test
+      # 24.x 默认只允许 localhost 访问；容器外连必须显式放开。
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports: ["58123:8123", "59000:9000"]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  trino:
+    image: trinodb/trino:468
+    ports: ["58080:8080"]
+    # Trino 启动最慢（JVM + catalog 初始化），单独放宽重试次数。
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/v1/info | grep -q '\"starting\":false'"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+
+  # SQL Server 与 Oracle 需要接受许可协议且镜像较大；默认用 profile 关掉，
+  # nightly 想跑时加 --profile mssql / --profile oracle 显式开启。
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    profiles: ["mssql"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "PolyDb!Test2026"
+      MSSQL_PID: Developer
+    ports: ["51433:1433"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'PolyDb!Test2026' -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    profiles: ["oracle"]
+    environment:
+      ORACLE_PASSWORD: polydb
+      APP_USER: polydb
+      APP_USER_PASSWORD: polydb
+    ports: ["51521:1521"]
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 40

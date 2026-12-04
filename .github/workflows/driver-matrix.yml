@@ -1,0 +1,90 @@
+# 驱动矩阵冒烟（v3 #5 / Gate 9）。
+#
+# 定位：**nightly 触发，不阻塞 PR**。真机驱动回归慢且受镜像可得性影响，把它
+# 放进 PR 门禁只会让每个 PR 都排队等容器，最后大家开始习惯性重跑——门禁就
+# 失去意义了。所以这里只在定时与手动时跑。
+#
+# 诚实边界：能容器化的驱动真跑；不能的（DM8 需厂商授权镜像、Mongo 不适用
+# SQL 契约套件）在 drivertest 的 skip 理由清单里书面登记，并有测试守着
+# 覆盖率（TestSkipReasonsCoverAllKinds）。本 workflow 不冒充「全驱动真机回归」。
+name: Driver Matrix
+
+on:
+  schedule:
+    # 每天 18:00 UTC（北京时间次日 02:00），避开工作时间。
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      include_mssql:
+        description: '同时跑 SQL Server（镜像大、启动慢）'
+        type: boolean
+        default: false
+      include_oracle:
+        description: '同时跑 Oracle（镜像大、启动慢）'
+        type: boolean
+        default: false
+
+concurrency:
+  group: driver-matrix
+  cancel-in-progress: false
+
+jobs:
+  matrix:
+    name: Driver matrix smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # dbcore 的 go.mod 声明了 `replace github.com/dbcore/dbcore => ../../dbcore`
+      # 之外的兄弟依赖时，需要兄弟仓；这里按需 checkout。
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: start containers
+        run: |
+          set -eu
+          profiles=""
+          if [ "${{ inputs.include_mssql }}" = "true" ]; then profiles="$profiles --profile mssql"; fi
+          if [ "${{ inputs.include_oracle }}" = "true" ]; then profiles="$profiles --profile oracle"; fi
+          docker compose -f docker-compose.matrix.yml $profiles up -d --wait
+          docker compose -f docker-compose.matrix.yml ps
+
+      # 连接串只在容器起来后才有意义；写进 GITHUB_ENV 供后续步骤用。
+      - name: export endpoints
+        run: |
+          set -eu
+          {
+            echo "POLYDB_MATRIX_POSTGRES=postgres://polydb:polydb@127.0.0.1:55432/polydb_test?sslmode=disable"
+            echo "POLYDB_MATRIX_MYSQL=polydb:polydb@tcp(127.0.0.1:53306)/polydb_test"
+            echo "POLYDB_MATRIX_REDIS=redis://127.0.0.1:56379/0"
+            echo "POLYDB_MATRIX_CLICKHOUSE=clickhouse://polydb:polydb@127.0.0.1:59000/polydb_test"
+            echo "POLYDB_MATRIX_TRINO=http://polydb@127.0.0.1:58080"
+          } >> "$GITHUB_ENV"
+          if [ "${{ inputs.include_mssql }}" = "true" ]; then
+            echo "POLYDB_MATRIX_MSSQL=sqlserver://sa:PolyDb!Test2026@127.0.0.1:51433" >> "$GITHUB_ENV"
+          fi
+          if [ "${{ inputs.include_oracle }}" = "true" ]; then
+            echo "POLYDB_MATRIX_ORACLE=oracle://polydb:polydb@127.0.0.1:51521/FREEPDB1" >> "$GITHUB_ENV"
+          fi
+
+      # 先跑矩阵覆盖度自检：它不连库，纯校验「每个引擎要么能跑、要么有理由」。
+      # 放在真机测试之前，这样覆盖度问题能立刻暴露，不必等容器超时。
+      - name: matrix coverage self-check
+        run: go test -run 'TestSkipReasons|TestConfigured|TestMatrixEndpoints' -v ./drivertest
+
+      # 真机契约套件。目前各驱动包内的 live 测试仍以 env-gated 方式跳过未
+      # 配置的引擎；这里把变量注入后它们就会真跑。
+      - name: live driver contract suite
+        run: go test -count=1 -timeout 45m ./...
+
+      - name: dump container logs on failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.matrix.yml logs --no-color --tail 200 || true
+
+      - name: tear down
+        if: always()
+        run: docker compose -f docker-compose.matrix.yml down -v --remove-orphans || true
