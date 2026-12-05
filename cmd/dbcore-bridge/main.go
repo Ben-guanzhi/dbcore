@@ -182,6 +182,11 @@ func openDriver(ctx context.Context, args map[string]any) (dbcore.SQLDriver, err
 // v1 §3 启动握手要求 ping 回 Pong 方法列表；§6 要求 ping/close/execute 永久可用。
 // 未声明的方法必须回 ERR_NOT_SUPPORTED（§3），不能是裸字符串错误——宿主据此降级。
 func handle(req plugindriver.Request) plugindriver.Response {
+	// v4 #5: additive capability methods first; unknown methods fall through
+	// to the v1 switch below and still answer ERR_NOT_SUPPORTED.
+	if resp, handled := handleCapability(req); handled {
+		return resp
+	}
 	switch req.Method {
 	case v1MethodPing:
 		// 能力协商：返回方法清单，宿主据此裁剪能力面。

@@ -43,5 +43,11 @@ func supportedMethods() []string {
 		v1MethodExecute,
 		v1MethodConnListActions,
 		v1MethodConnRunAction,
+		// v4 #5 additive capability-sidecar methods.
+		methodCapList,
+		methodCapSQLFormat,
+		methodCapSQLRisk,
+		methodCapMasking,
+		methodCapSchemaDiff,
 	}
 }
