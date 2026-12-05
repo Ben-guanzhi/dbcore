@@ -1,0 +1,6 @@
+# v5 #4 嵌入式构建面产物：c-shared / c-archive / wasm 由 embedded/build.sh 本地生成，
+# 不入 git（体积 ~21MB）；发布流程按需重建，不提交二进制。
+build/
+
+# Go 编译缓存（若本地启用）
+*.test
