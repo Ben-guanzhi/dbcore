@@ -131,3 +131,76 @@ func Unconfigured() []MatrixEndpoint {
 	}
 	return out
 }
+
+// ---------------------------------------------------------------------------
+// v4 #6: 矩阵 rig 分级（smoke / full / exotic）。
+//
+// 分级的目的不是多一层抽象，而是把「哪些驱动在哪个频率上被验证」变成
+// 可机械检查的契约：PR 只跑内存驱动（秒级），nightly 跑可容器化全量，
+// weekly 跑需要授权镜像的 exotic 驱动并出成本报告。
+// ---------------------------------------------------------------------------
+
+// Tier 表示驱动矩阵的一个执行层级。
+type Tier string
+
+const (
+	TierSmoke  Tier = "smoke"  // PR：内存驱动，无容器，秒级
+	TierFull   Tier = "full"   // nightly：可容器化全量
+	TierExotic Tier = "exotic" // weekly：授权镜像 / 低频驱动 + 成本报告
+)
+
+// TierKinds 返回某层级包含的引擎。smoke 是内存驱动（不需要容器）；
+// full 是 matrixEndpoints 的可容器化集合；exotic 是需要厂商授权镜像的引擎。
+//
+// 注意：这里的分类是 rig 的**策略声明**，与实际 workflow 的分工一致；
+// TestTierClassification 保证三者不重不漏，避免策略漂移。
+func TierKinds(tier Tier) []dbcore.DatabaseKind {
+	switch tier {
+	case TierSmoke:
+		return []dbcore.DatabaseKind{dbcore.KindSQLite, dbcore.KindDuckDB}
+	case TierFull:
+		out := make([]dbcore.DatabaseKind, 0, len(matrixEndpoints))
+		for _, ep := range matrixEndpoints {
+			out = append(out, ep.Kind)
+		}
+		return out
+	case TierExotic:
+		return []dbcore.DatabaseKind{dbcore.KindOracle, dbcore.KindDM, dbcore.KindTrino}
+	default:
+		return nil
+	}
+}
+
+// AllTiers 返回所有层级（稳定顺序，供报告与测试枚举）。
+func AllTiers() []Tier { return []Tier{TierSmoke, TierFull, TierExotic} }
+
+// RuntimeDSNEnv 返回某引擎的**真实** live 测试环境变量名。
+//
+// v3 的 matrix rig 用 POLYDB_MATRIX_* 做覆盖度自检，但各驱动的 live 测试
+// 读的是 DBCORE_TEST_*_DSN —— 两者不一致会让 nightly「容器起来了却全 skip」。
+// 这个映射把矩阵变量钉到测试真正读取的变量上，workflow 与本地都用它。
+func RuntimeDSNEnv(kind dbcore.DatabaseKind) (string, bool) {
+	switch kind {
+	case dbcore.KindPostgres:
+		return "DBCORE_TEST_PG_DSN", true
+	case dbcore.KindMySQL:
+		return "DBCORE_TEST_MYSQL_DSN", true
+	case dbcore.KindRedis:
+		// Redis 契约测试用 miniredis 在进程内跑，不读外部 DSN 环境变量。
+		return "", false
+	case dbcore.KindClickHouse:
+		return "DBCORE_TEST_CLICKHOUSE_DSN", true
+	case dbcore.KindTrino:
+		return "DBCORE_TEST_TRINO_DSN", true
+	case dbcore.KindMSSQL:
+		return "DBCORE_TEST_MSSQL_DSN", true
+	case dbcore.KindOracle:
+		return "DBCORE_TEST_ORACLE_DSN", true
+	case dbcore.KindDM:
+		return "DBCORE_TEST_DM_DSN", true
+	case dbcore.KindMongo:
+		return "MONGO_URL", true
+	default:
+		return "", false
+	}
+}

@@ -1,0 +1,33 @@
+# 驱动矩阵 smoke tier（v4 #6 / Gate 9 分级）。
+#
+# PR 只跑内存驱动（SQLite / DuckDB），无容器、秒级完成。
+# 目的：把「新增驱动导致契约回归」的反馈压到 PR 内，同时不让真机容器
+# 排队拖慢每个 PR——容器化全量交给 driver-matrix.yml 的 nightly full tier。
+#
+# 分级策略由 drivertest.TierKinds / TestTierClassification 机械守护；
+# 本 workflow 的 -run 范围与 TierSmoke 保持一致。
+name: Driver Matrix Smoke
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  smoke:
+    name: Smoke tier (in-memory drivers)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: tier classification self-check
+        run: go test -run 'TestTierClassification|TestRuntimeDSNEnvMatchesLiveTests' -v ./drivertest
+
+      # 内存驱动的契约套件不需要外部服务；SQLite/DuckDB 的 live 测试各自
+      # 用内存 DSN，全套 go test 在离线模式下覆盖它们。
+      - name: smoke tier contract suite
+        run: go test -count=1 -timeout 10m ./sqlite/... ./duckdb/... ./drivertest/...

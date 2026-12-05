@@ -1,0 +1,93 @@
+# 驱动矩阵 exotic tier（v4 #6 / Gate 9 分级）。
+#
+# weekly 跑需要授权镜像 / 低频的引擎（Oracle / DM8 / Trino），并产出成本
+# 报告。nightly full tier 不再包含 exotic（频率降低），但连续两周期 skip
+# 必须人工复核理由（v4 §九 风险 6）——报告里的 skipped 列表就是复核依据。
+name: Driver Matrix Exotic
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # 每周一 06:00 UTC（北京时间周一 14:00）
+  workflow_dispatch:
+    inputs:
+      include_oracle:
+        description: '跑 Oracle（镜像大、启动慢）'
+        type: boolean
+        default: true
+      include_dm:
+        description: '跑 DM8（需厂商授权镜像，未配置则如实 skip）'
+        type: boolean
+        default: false
+
+concurrency:
+  group: driver-matrix-exotic
+  cancel-in-progress: false
+
+jobs:
+  exotic:
+    name: Exotic tier (weekly + cost report)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: tier classification self-check
+        run: go test -run 'TestTierClassification|TestSkipReasons' -v ./drivertest
+
+      # Trino 可容器化；Oracle/DM8 需要授权镜像，未授权时如实 skip。
+      - name: start containers
+        run: |
+          set -eu
+          profiles=""
+          if [ "${{ inputs.include_oracle }}" = "true" ]; then profiles="$profiles --profile oracle"; fi
+          docker compose -f docker-compose.matrix.yml $profiles up -d --wait trino || true
+          docker compose -f docker-compose.matrix.yml ps
+
+      - name: export endpoints
+        run: |
+          set -eu
+          {
+            echo "POLYDB_MATRIX_TRINO=http://polydb@127.0.0.1:58080"
+            echo "DBCORE_TEST_TRINO_DSN=http://polydb@127.0.0.1:58080"
+            echo "DBCORE_TEST_TRINO_CATALOG=polydb"
+            echo "DBCORE_TEST_TRINO_SCHEMA=default"
+          } >> "$GITHUB_ENV"
+          if [ "${{ inputs.include_oracle }}" = "true" ]; then
+            echo "DBCORE_TEST_ORACLE_DSN=oracle://polydb:polydb@127.0.0.1:51521/FREEPDB1" >> "$GITHUB_ENV"
+          fi
+          # DM8 需外部授权镜像：未注入 DBCORE_TEST_DM_DSN 时 live 测试如实 skip，
+          # 报告里记录 skip 理由，不冒充全驱动真机回归。
+
+      - name: exotic tier contract suite + cost report
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          go test -count=1 -timeout 60m -v ./trino/... ./oracle/... ./dm/... 2>&1 | tee /tmp/exotic-test.log
+          rc=${PIPESTATUS[0]}
+          end=$(date +%s)
+          mkdir -p reports
+          skipped=$(grep -c 'SKIP' /tmp/exotic-test.log || true)
+          passed=$(grep -c -- '--- PASS' /tmp/exotic-test.log || true)
+          printf '{\n  "tier": "exotic",\n  "runAt": "%s",\n  "durationSeconds": %s,\n  "exitCode": %s,\n  "passed": %s,\n  "skipped": %s,\n  "skipReasonsRef": "dbcore/drivertest/matrix.go:skipReasons",\n  "note": "weekly exotic tier; skipped must be reviewed if two consecutive cycles"\n}\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$((end-start))" "$rc" "$passed" "$skipped" > reports/matrix-cost.json
+          cat reports/matrix-cost.json
+          exit "$rc"
+
+      - name: upload cost report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrix-cost-exotic
+          path: reports/matrix-cost.json
+          if-no-files-found: warn
+
+      - name: dump container logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.matrix.yml logs --no-color --tail 200 || true
+
+      - name: tear down
+        if: always()
+        run: docker compose -f docker-compose.matrix.yml down -v --remove-orphans || true
