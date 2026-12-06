@@ -89,3 +89,47 @@ func TestHasReturningClause(t *testing.T) {
 		}
 	}
 }
+
+// WriteOnly decides which statements a multi-capable driver may run through
+// ExecContext. Misrouting a statement that answers with a grid loses the grid;
+// misrouting a write into QueryContext is what made MySQL run every write twice.
+func TestWriteOnly(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want bool
+	}{
+		{"INSERT INTO t VALUES (1)", true},
+		{"UPDATE t SET a = 1", true},
+		{"DELETE FROM t", true},
+		{"CREATE TABLE t (id INT)", true},
+		{"DROP TABLE t", true},
+		{"ALTER TABLE t ADD c INT", true},
+		{"TRUNCATE TABLE t", true},
+		{"SET @x = 1", true},
+		{"  -- lead\nUPDATE t SET a = 1", true},
+		{"/*+ hint */ UPDATE t SET a = 1", true},
+		{"UPDATE t SET a = 'x;y'", true},
+		{"UPDATE t SET a = 1 -- trailing;comment", true},
+		// Not writes: they answer with a grid.
+		{"SELECT 1", false},
+		{"WITH x AS (SELECT 1) SELECT * FROM x", false},
+		{"SHOW TABLES", false},
+		{"EXPLAIN SELECT 1", false},
+		{"ANALYZE TABLE t", false},
+		{"OPTIMIZE TABLE t", false},
+		{"CALL proc()", false},
+		{"HANDLER t OPEN", false},
+		// A write that answers with a grid, or a batch that may.
+		{"INSERT INTO t VALUES (1) RETURNING id", false},
+		{"UPDATE t SET a = 1 RETURNING a", false},
+		{"INSERT INTO t VALUES (1); SELECT 1", false},
+		{"UPDATE t SET a = 1; INSERT INTO u VALUES (2)", false},
+		{"", false},
+		{"-- just a comment", false},
+	}
+	for _, c := range cases {
+		if got := WriteOnly(c.sql); got != c.want {
+			t.Errorf("WriteOnly(%q) = %v, want %v", c.sql, got, c.want)
+		}
+	}
+}

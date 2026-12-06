@@ -140,6 +140,103 @@ func IsReadQuery(s string) bool {
 	return HasReturningClause(t)
 }
 
+// writeKeywords are the statements that cannot answer with a result set, so
+// ExecContext is both sufficient for them and the only execution that reports
+// their affected rows. Maintenance statements that DO answer with a grid
+// (ANALYZE / CHECKSUM / OPTIMIZE / REPAIR TABLE, CALL, HANDLER) are deliberately
+// absent: misclassifying one of those as a write discards its result set, which
+// is a worse failure than not knowing an affected count.
+var writeKeywords = map[string]bool{
+	"INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true,
+	"CREATE": true, "ALTER": true, "DROP": true, "TRUNCATE": true, "RENAME": true,
+	"SET": true, "USE": true, "GRANT": true, "REVOKE": true, "DENY": true,
+	"FLUSH": true, "LOCK": true, "UNLOCK": true, "KILL": true, "LOAD": true,
+	"DO": true, "START": true, "BEGIN": true, "COMMIT": true, "ROLLBACK": true,
+	"SAVEPOINT": true, "RELEASE": true, "RESET": true, "CHANGE": true,
+	"PREPARE": true, "DEALLOCATE": true,
+}
+
+// WriteOnly reports whether a statement is a single write: one that cannot
+// answer with a result set. A multi-capable driver (MySQL, SQL Server) executes
+// such a statement through ExecContext — once — and gets its affected count;
+// everything else goes through RunMulti so no grid is lost.
+//
+// freeze-exception (2026-12-06): bug fix. MySQL executed every write twice —
+// RunMulti ran it once through QueryContext, got no column-bearing set back, and
+// the driver re-ran it through ExecContext to obtain the count. Real-server
+// evidence: CREATE TABLE → Error 1050 "table exists", INSERT → Error 1062
+// "duplicate key". This classifier is the fix's routing rule.
+func WriteOnly(s string) bool {
+	t := skipLeadingTrivia(s)
+	if t == "" || HasReturningClause(t) {
+		return false
+	}
+	// A batch can carry a SELECT after the write; only a single statement is
+	// certain to answer with no grid.
+	if hasTopLevelSeparator(t) {
+		return false
+	}
+	kw := firstKeyword(t)
+	return writeKeywords[kw]
+}
+
+// firstKeyword returns the leading word of a statement, upper-cased.
+func firstKeyword(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+			continue
+		}
+		return strings.ToUpper(s[:i])
+	}
+	return strings.ToUpper(s)
+}
+
+// hasTopLevelSeparator reports whether the text has a `;` outside a string
+// literal, a quoted identifier or a comment — the difference between one
+// statement and a batch.
+func hasTopLevelSeparator(s string) bool {
+	inSingle, inDouble, inBacktick := false, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case inSingle:
+			if c == '\'' {
+				inSingle = false
+			}
+		case inDouble:
+			if c == '"' {
+				inDouble = false
+			}
+		case inBacktick:
+			if c == '`' {
+				inBacktick = false
+			}
+		case c == '\'':
+			inSingle = true
+		case c == '"':
+			inDouble = true
+		case c == '`':
+			inBacktick = true
+		case c == '-' && i+1 < len(s) && s[i+1] == '-':
+			if nl := strings.IndexByte(s[i:], '\n'); nl >= 0 {
+				i += nl
+			} else {
+				return false
+			}
+		case c == '/' && i+1 < len(s) && s[i+1] == '*':
+			if end := strings.Index(s[i+2:], "*/"); end >= 0 {
+				i += 2 + end + 1
+			} else {
+				return false
+			}
+		case c == ';':
+			return true
+		}
+	}
+	return false
+}
+
 // skipLeadingTrivia strips whitespace, line/block comments and opening parens
 // from the front of a statement, so keyword classification sees the first real
 // token. A statement that is nothing but an unterminated comment returns "".
