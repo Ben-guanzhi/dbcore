@@ -153,7 +153,7 @@ var writeKeywords = map[string]bool{
 	"FLUSH": true, "LOCK": true, "UNLOCK": true, "KILL": true, "LOAD": true,
 	"DO": true, "START": true, "BEGIN": true, "COMMIT": true, "ROLLBACK": true,
 	"SAVEPOINT": true, "RELEASE": true, "RESET": true, "CHANGE": true,
-	"PREPARE": true, "DEALLOCATE": true,
+	"PREPARE": true, "DEALLOCATE": true, "MERGE": true,
 }
 
 // WriteOnly reports whether a statement is a single write: one that cannot
@@ -168,7 +168,7 @@ var writeKeywords = map[string]bool{
 // "duplicate key". This classifier is the fix's routing rule.
 func WriteOnly(s string) bool {
 	t := skipLeadingTrivia(s)
-	if t == "" || HasReturningClause(t) {
+	if t == "" || HasReturningClause(t) || hasOutputClause(t) {
 		return false
 	}
 	// A batch can carry a SELECT after the write; only a single statement is
@@ -272,7 +272,16 @@ func skipLeadingTrivia(s string) string {
 // like UPDATE t SET note = 'returning' is not misrouted to the query path
 // (which then fails on a statement that returns nothing). Only a whole word
 // outside any quoted region counts as a clause.
-func HasReturningClause(sql string) bool {
+func HasReturningClause(sql string) bool { return containsKeyword(sql, "returning") }
+
+// hasOutputClause reports whether the statement carries a SQL Server OUTPUT
+// clause. Like RETURNING, it makes a write answer with a result set, so the
+// statement must not be routed to ExecContext.
+func hasOutputClause(sql string) bool { return containsKeyword(sql, "output") }
+
+// containsKeyword reports whether the word kw appears outside a string literal,
+// a quoted identifier or a comment.
+func containsKeyword(sql, kw string) bool {
 	var quote byte // active quote character; 0 outside a quoted region
 	i := 0
 	for i < len(sql) {
@@ -326,7 +335,7 @@ func HasReturningClause(sql string) bool {
 				for i < len(sql) && isIdentChar(sql[i]) {
 					i++
 				}
-				if strings.EqualFold(sql[start:i], "returning") {
+				if strings.EqualFold(sql[start:i], kw) {
 					return true
 				}
 			} else {

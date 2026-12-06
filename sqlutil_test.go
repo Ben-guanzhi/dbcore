@@ -133,3 +133,25 @@ func TestWriteOnly(t *testing.T) {
 		}
 	}
 }
+
+// OUTPUT (SQL Server) makes a write answer with a grid, exactly like RETURNING.
+func TestWriteOnlyExcludesOutputAndMerge(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want bool
+	}{
+		{"MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = 1", true},
+		{"INSERT INTO t (id) OUTPUT inserted.id VALUES (1)", false},
+		{"UPDATE t SET v = 1 OUTPUT inserted.v", false},
+		{"DELETE FROM t OUTPUT deleted.id", false},
+		{"UPDATE t SET output = 1", false},     // a column named output, conservatively routed
+		{"UPDATE t SET v = 'OUTPUT'", true},    // a string literal, not a clause
+		{"UPDATE t SET v = 1 -- OUTPUT", true}, // a comment, not a clause
+		{"UPDATE t SET v = 1 /* OUTPUT */", true},
+	}
+	for _, c := range cases {
+		if got := WriteOnly(c.sql); got != c.want {
+			t.Errorf("WriteOnly(%q) = %v, want %v", c.sql, got, c.want)
+		}
+	}
+}
