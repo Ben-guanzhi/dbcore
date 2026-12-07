@@ -1,6 +1,6 @@
 module github.com/Ben-guanzhi/dbcore/plugindriver/consoleplugin
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/Ben-guanzhi/dbcore v0.0.0
@@ -8,8 +8,8 @@ require (
 )
 
 require (
-	github.com/klauspost/compress v1.15.9 // indirect
-	github.com/pierrec/lz4/v4 v4.1.15 // indirect
+	github.com/klauspost/compress v1.20.3 // indirect
+	github.com/pierrec/lz4/v4 v4.1.22 // indirect
 )
 
 // The console plugin lives inside the dbcore repository but is a SEPARATE module on
