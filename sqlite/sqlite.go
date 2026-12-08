@@ -55,6 +55,8 @@ func (d *SQLiteDriver) Close() error {
 }
 func (d *SQLiteDriver) Ping(ctx context.Context) error { return d.db.PingContext(ctx) }
 
+func (d *SQLiteDriver) RawDB() (*sql.DB, error) { return d.db, nil }
+
 func (d *SQLiteDriver) AsSQL() (dbcore.SQLDriver, bool) { return d, true }
 func (d *SQLiteDriver) AsKV() (dbcore.KVDriver, bool)   { return nil, false }
 

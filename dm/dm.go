@@ -88,7 +88,9 @@ func (d *DMDriver) Close() error {
 	}
 	return nil
 }
-func (d *DMDriver) Ping(ctx context.Context) error  { return d.db.PingContext(ctx) }
+func (d *DMDriver) Ping(ctx context.Context) error { return d.db.PingContext(ctx) }
+func (d *DMDriver) RawDB() (*sql.DB, error)        { return d.db, nil }
+
 func (d *DMDriver) AsSQL() (dbcore.SQLDriver, bool) { return d, true }
 func (d *DMDriver) AsKV() (dbcore.KVDriver, bool)   { return nil, false }
 func (d *DMDriver) Dialect() dbcore.Dialect         { return d.dialect }

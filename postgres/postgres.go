@@ -58,6 +58,8 @@ func (d *PostgresDriver) Close() error {
 }
 func (d *PostgresDriver) Ping(ctx context.Context) error { return d.db.PingContext(ctx) }
 
+func (d *PostgresDriver) RawDB() (*sql.DB, error) { return d.db, nil }
+
 func (d *PostgresDriver) AsSQL() (dbcore.SQLDriver, bool) { return d, true }
 func (d *PostgresDriver) AsKV() (dbcore.KVDriver, bool)   { return nil, false }
 

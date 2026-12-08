@@ -141,6 +141,31 @@ type SQLTxDriver interface {
 	ExecuteIn(exec SQLTx, ctx context.Context, query string, args ...Value) (*QueryResult, error)
 }
 
+// SQLRawDB is the optional capability of handing out the engine's underlying
+// database/sql handle. It exists for hosts whose API surface is expressed in
+// *sql.DB (TableProGo's Connection.DB is consumed across 13 files): without it
+// such a host keeps opening its own connections and dbcore.Open's engine
+// dispatch is bypassed entirely.
+//
+// It is a capability layer and NOT part of Driver on purpose. Several engines
+// have no database/sql handle behind them at all (Redis, Mongo) and must not be
+// forced to fabricate one; they leave this interface unimplemented and callers
+// reach ErrNotSupported through Connection.AsRawDB. This mirrors how
+// SQLTxDriver is layered on top of SQLDriver.
+// freeze-exception (v6 kernel freeze): 不加则主宿主只能自开连接、绕过引擎分派。
+type SQLRawDB interface {
+	// RawDB returns the driver's borrowed database/sql handle. The caller must
+	// not Close it: the driver owns it and closes it in its own Close (drivers
+	// wrapped with NewFromDB are borrowed in turn and never close it at all).
+	//
+	// The six in-process relational drivers always hold a handle and return a
+	// nil error. The error slot is for drivers that cannot hold one at all —
+	// an out-of-process plugin driver, for instance — so the capability cannot
+	// be satisfied without letting the caller distinguish "here is your handle"
+	// from "there is no handle to give you".
+	RawDB() (*sql.DB, error)
+}
+
 // KVDriver provides Redis-style key/value capabilities.
 type KVDriver interface {
 	Driver
@@ -215,6 +240,16 @@ func (c Connection) AsKV() (KVDriver, error) {
 func (c Connection) AsSQLTx() (SQLTxDriver, error) {
 	if d, ok := c.driver.(SQLTxDriver); ok {
 		return d, nil
+	}
+	return nil, ErrNotSupported
+}
+
+// AsRawDB hands out the engine's underlying database/sql handle, if the
+// concrete driver implements SQLRawDB. Engines with no database/sql behind them
+// (Redis, Mongo) return ErrNotSupported.
+func (c Connection) AsRawDB() (*sql.DB, error) {
+	if d, ok := c.driver.(SQLRawDB); ok {
+		return d.RawDB()
 	}
 	return nil, ErrNotSupported
 }
