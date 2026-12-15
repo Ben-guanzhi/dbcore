@@ -4,3 +4,6 @@ build/
 
 # Go 编译缓存（若本地启用）
 *.test
+
+# Build artifacts (hygiene: never commit binaries)
+*.exe

@@ -63,7 +63,7 @@ go get github.com/Ben-guanzhi/dbcore@v0.11.0
   `github.com/dbcore/dbcore`，与托管地不符，下游不可用。
 - 破坏性变更升 minor（v0 阶段允许），稳定后升 major。
 - 消费者**不要**加 `replace`：它会让 CI 编译的不是外人 clone 得到的东西。
-  本地改内核请用工作区根的 `go.work`（不提交，CI 看不到）。
+  本地改内核直接在本仓编辑；消费者经 versioned require 获取发布 tag。
 - 升级步骤：改 `go.mod` 的版本号 → `go mod tidy` → `go build ./...` →
   `go test ./...`。`drivertest` 的失败通常指向真实的方言或粘合回归。
 
