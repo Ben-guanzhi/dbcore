@@ -103,11 +103,18 @@ type OpenResult struct {
 // ConnRef identifies one connection on a plugin.
 type ConnRef struct {
 	ConnID string `json:"connId"`
+	// Schema is the scope the caller asked for. The connection-oriented wire
+	// used to carry no schema at all, so engines that do not resolve an empty
+	// name to their default scope (DuckDB, ClickHouse, Trino) saw an empty
+	// catalog. omitempty keeps old plugins working: they ignore unknown fields.
+	Schema string `json:"schema,omitempty"`
 }
 
 // ConnTableRef names one object of one connection.
 type ConnTableRef struct {
 	ConnID string `json:"connId"`
+	// Schema is the scope the caller asked for (see ConnRef.Schema).
+	Schema string `json:"schema,omitempty"`
 	Table  string `json:"table"`
 }
 
