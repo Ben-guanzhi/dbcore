@@ -169,17 +169,24 @@ func TestBuildRowsQueryNilRequest(t *testing.T) {
 	}
 }
 
-// P1-2 回归：nchar/nvarchar 是 UTF-16，INFORMATION_SCHEMA 的
-// CHARACTER_MAXIMUM_LENGTH 是字节数，类型长度必须除 2；char/varchar/
-// binary/varbinary 保持字节语义，不能除。
-func TestSqlTypeExprUnicodeLengthHalved(t *testing.T) {
-	if !strings.Contains(sqlTypeExpr, "CHARACTER_MAXIMUM_LENGTH / 2") {
-		t.Error("sqlTypeExpr must divide CHARACTER_MAXIMUM_LENGTH by 2 for unicode types")
+// P1-2 回归（2026-12-17 真机更正）：CHARACTER_MAXIMUM_LENGTH 已经是字符数
+// （按字节计的是 sys.columns.max_length），任何类型都不该再除 2。
+// 真机实测 SQL Server 2022 CU27：nvarchar(200) 在该列报 200、在
+// sys.columns.max_length 报 400；nchar(20) 报 10 / 20；varchar(200) 报
+// 200 / 200；nvarchar(max) 报 -1 / -1。旧的「除以 2」前提来自对文档语义的
+// 记忆，把目录宽度砍半，经迁移脚本路径还能造成数据截断。
+func TestSqlTypeExprDoesNotHalveUnicodeLength(t *testing.T) {
+	if strings.Contains(sqlTypeExpr, "CHARACTER_MAXIMUM_LENGTH / 2") {
+		t.Error("sqlTypeExpr must not divide CHARACTER_MAXIMUM_LENGTH: it is already in characters")
 	}
-	// nchar/nvarchar 必须落在除 2 的分支，不能留在不除 2 的首个分支。
+	// nchar/nvarchar 必须仍在自己的分支（保留 -1 → max 的处理），
+	// 不能混进首个分支。
 	branches := strings.SplitN(sqlTypeExpr, "WHEN", 3)
 	firstBranch := branches[1]
 	if strings.Contains(firstBranch, "N'nchar'") || strings.Contains(firstBranch, "N'nvarchar'") {
-		t.Error("nchar/nvarchar must not sit in the non-halving branch")
+		t.Error("nchar/nvarchar must keep their own branch (with the -1 → max case)")
+	}
+	if !strings.Contains(branches[2], "N'nchar'") || !strings.Contains(branches[2], "N'nvarchar'") {
+		t.Error("nchar/nvarchar branch missing")
 	}
 }

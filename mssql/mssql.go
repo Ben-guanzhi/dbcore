@@ -490,16 +490,17 @@ func (l MSSQLDialect) appendWhere(b *strings.Builder, req *dbcore.TableRowsReque
 }
 
 // sqlTypeExpr renders a full T-SQL type from INFORMATION_SCHEMA.COLUMNS aliased
-// as c, including length/precision that DATA_TYPE alone drops. nchar/nvarchar
-// store UTF-16, so INFORMATION_SCHEMA reports byte length and the type length
-// is half of it (P1-2).
+// as c, including length/precision that DATA_TYPE alone drops.
+// CHARACTER_MAXIMUM_LENGTH is already in CHARACTERS (the byte-oriented column
+// is sys.columns.max_length), so no type divides it. Measured on SQL Server
+// 2022 CU27: nvarchar(200) reports 200 here, 400 in sys.columns.max_length.
 const sqlTypeExpr = `CASE
 	WHEN c.DATA_TYPE IN (N'char', N'varchar', N'binary', N'varbinary') THEN
 		c.DATA_TYPE + N'(' + CASE WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN N'max'
 			ELSE CAST(c.CHARACTER_MAXIMUM_LENGTH AS nvarchar(10)) END + N')'
 	WHEN c.DATA_TYPE IN (N'nchar', N'nvarchar') THEN
 		c.DATA_TYPE + N'(' + CASE WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN N'max'
-			ELSE CAST(c.CHARACTER_MAXIMUM_LENGTH / 2 AS nvarchar(10)) END + N')'
+			ELSE CAST(c.CHARACTER_MAXIMUM_LENGTH AS nvarchar(10)) END + N')'
 	WHEN c.DATA_TYPE IN (N'decimal', N'numeric') THEN
 		c.DATA_TYPE + N'(' + CAST(c.NUMERIC_PRECISION AS nvarchar(10)) + N','
 			+ CAST(c.NUMERIC_SCALE AS nvarchar(10)) + N')'
