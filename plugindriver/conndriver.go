@@ -384,7 +384,10 @@ func (c *Conn) ListSchemas(ctx context.Context) ([]dbcore.SchemaInfo, error) {
 }
 
 func (c *Conn) ListTables(ctx context.Context, schema string) ([]dbcore.TableInfo, error) {
-	raw, err := c.driver.callConn(ctx, connMethodTables, ConnRef{ConnID: c.connID})
+	// The schema the caller passed is forwarded verbatim (see ConnRef.Schema):
+	// the statement-oriented path has always done this (SchemaArgs), and the
+	// two wires must not disagree about the same contract.
+	raw, err := c.driver.callConn(ctx, connMethodTables, ConnRef{ConnID: c.connID, Schema: schema})
 	if err != nil {
 		return nil, err
 	}
@@ -394,6 +397,7 @@ func (c *Conn) ListTables(ctx context.Context, schema string) ([]dbcore.TableInf
 func (c *Conn) ListColumns(ctx context.Context, schema, table string) ([]dbcore.ColumnInfo, error) {
 	raw, err := c.driver.callConn(ctx, connMethodColumns, ConnTableRef{
 		ConnID: c.connID,
+		Schema: schema,
 		Table:  table,
 	})
 	if err != nil {
