@@ -84,11 +84,11 @@ func Handshake() []byte {
 		})
 	}
 	doc := map[string]any{
-		"abiVersion":        AbiVersion,
-		"minAbiVersion":     AbiVersion,
-		"capabilityDigest":  formparity.Digest(formparity.CanonicalFixtures()),
-		"exports":           exports,
-		"memory":            map[string]any{"ownership": "caller-alloc", "encoding": "utf-8-json"},
+		"abiVersion":       AbiVersion,
+		"minAbiVersion":    AbiVersion,
+		"capabilityDigest": formparity.Digest(formparity.CanonicalFixtures()),
+		"exports":          exports,
+		"memory":           map[string]any{"ownership": "caller-alloc", "encoding": "utf-8-json"},
 	}
 	b, _ := json.Marshal(doc)
 	return b
@@ -110,13 +110,17 @@ func marshal(v any) []byte {
 func run(cap string, input json.RawMessage) (json.RawMessage, error) {
 	switch cap {
 	case "sqlrisk":
-		var q struct{ SQL string `json:"sql"` }
+		var q struct {
+			SQL string `json:"sql"`
+		}
 		if err := json.Unmarshal(input, &q); err != nil {
 			return nil, err
 		}
 		return json.Marshal(sqlrisk.Assess(q.SQL))
 	case "sqlformat":
-		var q struct{ SQL string `json:"sql"` }
+		var q struct {
+			SQL string `json:"sql"`
+		}
 		if err := json.Unmarshal(input, &q); err != nil {
 			return nil, err
 		}

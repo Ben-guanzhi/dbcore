@@ -153,10 +153,10 @@ var claims = []consumerClaim{
 			"internal/db",
 		},
 	},
-		{
-			name: "db-dev",
-			dir:  "archived/db-dev",
-			doc:  "WORKSPACE.md §2 db-dev 行；P3 T3.5 (2026-12-06) 归档于 archived/db-dev，能力已并入 TableProGo",
+	{
+		name: "db-dev",
+		dir:  "archived/db-dev",
+		doc:  "WORKSPACE.md §2 db-dev 行；P3 T3.5 (2026-12-06) 归档于 archived/db-dev，能力已并入 TableProGo",
 		requires: []string{
 			"github.com/Ben-guanzhi/dbcore",
 			"github.com/Ben-guanzhi/dbcore/mysql",
