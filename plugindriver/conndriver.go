@@ -11,6 +11,7 @@ package plugindriver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -402,14 +403,56 @@ func (c *Conn) ListColumns(ctx context.Context, schema, table string) ([]dbcore.
 	return DecodeConnColumn(raw)
 }
 
+// ListIndexes reads one table's indexes over the viva.indexes channel (issue
+// #4): the {connId, schema, name} params and the bare []dbcore.IndexInfo
+// answer the deployed plugins already serve. A plugin that predates the
+// channel answers unknown-method; that refusal surfaces as ErrNotSupported —
+// never a hang, never a host-side invention of an empty list.
 func (c *Conn) ListIndexes(ctx context.Context, schema, table string) ([]dbcore.IndexInfo, error) {
-	// Indexes are not part of the connection-oriented protocol; a host that
-	// needs them uses the statement-oriented one.
-	return nil, fmt.Errorf("%w: a plugin connection does not report indexes", dbcore.ErrNotSupported)
+	raw, err := c.driver.callConn(ctx, MethodConnIndexes, ConnMetaRef{
+		ConnID: c.connID,
+		Schema: schema,
+		Name:   table,
+	})
+	if err != nil {
+		return nil, metaRefusal(err)
+	}
+	var out []dbcore.IndexInfo
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("plugindriver: decode indexes: %w", err)
+	}
+	return out, nil
 }
 
+// ListForeignKeys reads one table's foreign keys over the viva.foreignkeys
+// channel (issue #4); same params and refusal semantics as ListIndexes.
 func (c *Conn) ListForeignKeys(ctx context.Context, schema, table string) ([]dbcore.ForeignKeyInfo, error) {
-	return nil, fmt.Errorf("%w: a plugin connection does not report foreign keys", dbcore.ErrNotSupported)
+	raw, err := c.driver.callConn(ctx, MethodConnForeignKeys, ConnMetaRef{
+		ConnID: c.connID,
+		Schema: schema,
+		Name:   table,
+	})
+	if err != nil {
+		return nil, metaRefusal(err)
+	}
+	var out []dbcore.ForeignKeyInfo
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("plugindriver: decode foreign keys: %w", err)
+	}
+	return out, nil
+}
+
+// metaRefusal reports a plugin's unknown-method answer as ErrNotSupported.
+// Two plugin families answer an unknown method: the kernel-style ones carry
+// ERR_NOT_SUPPORTED in the reply (pluginError already mapped it), fynequery-lib
+// plugins reply with the text only and no code. Both mean the same thing — the
+// plugin does not have this channel — and the caller is entitled to the
+// sentinel either way. Anything else is a real error and passes through.
+func metaRefusal(err error) error {
+	if err == nil || !isUnknownMethod(err) || errors.Is(err, dbcore.ErrNotSupported) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", dbcore.ErrNotSupported, err)
 }
 
 func (c *Conn) CreateTableSQL(ctx context.Context, schema, table string) (string, error) {
