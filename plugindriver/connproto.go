@@ -36,6 +36,15 @@ const (
 	MethodListConnTables = "connTables"
 	// MethodListConnColumns lists the columns of one object.
 	MethodListConnColumns = "connColumns"
+	// MethodConnIndexes lists one table's indexes (issue #4). The wire name is
+	// the viva.* spelling the deployed plugins already answer: the channel is
+	// now part of the kernel's contract, and a second kernel-side spelling
+	// would only fragment it again. Params are ConnMetaRef; the answer is a
+	// bare []dbcore.IndexInfo.
+	MethodConnIndexes = "viva.indexes"
+	// MethodConnForeignKeys lists one table's foreign keys (issue #4), same
+	// params, answer a bare []dbcore.ForeignKeyInfo.
+	MethodConnForeignKeys = "viva.foreignkeys"
 	// MethodConnQuery runs one statement on one connection.
 	MethodConnQuery = "connQuery"
 	// MethodConnBrowse reads the first rows of one object.
@@ -218,6 +227,15 @@ type ConnMetric struct {
 // ConnMetricsResult answers MethodConnMetrics.
 type ConnMetricsResult struct {
 	Metrics []ConnMetric `json:"metrics"`
+}
+
+// ConnMetaRef names one object on one connection for the structure-metadata
+// channels (MethodConnIndexes, MethodConnForeignKeys): {connId, schema, name},
+// the same shape the viva.* metadata channels already deploy.
+type ConnMetaRef struct {
+	ConnID string `json:"connId"`
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
 }
 
 // ConnStreamParams streams a statement's rows in batches.
