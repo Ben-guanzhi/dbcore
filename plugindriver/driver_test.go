@@ -259,11 +259,30 @@ func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
 		send([]dbcore.ForeignKeyInfo{}, "", "")
 	case plugindriver.MethodCreateTableDB:
 		send("CREATE TABLE parts (id INTEGER PRIMARY KEY)", "", "")
-	case plugindriver.MethodBrowseRows:
+	// The connection-oriented host sends "browse" first and falls back to
+	// "connBrowse"; the statement-oriented Driver sends "browseRows". One
+	// handler answers all three: echo {page, offset, limit} back as row values
+	// so a host test reads what actually travelled. Total stays 7 — an
+	// existing assertion reads it.
+	case "browse", plugindriver.MethodConnBrowse, plugindriver.MethodBrowseRows:
+		var bp struct {
+			Limit  int ` + "`json:\"limit\"`" + `
+			Page   int ` + "`json:\"page\"`" + `
+			Offset int ` + "`json:\"offset\"`" + `
+		}
+		_ = json.Unmarshal(req.Params, &bp)
 		send(plugindriver.BrowseResult{
-			Columns: []plugindriver.ColumnPayload{{Name: "id", Type: "INTEGER"}},
-			Rows:    [][]plugindriver.CellPayload{{{Kind: "int", Int: 1}}},
-			Total:   7,
+			Columns: []plugindriver.ColumnPayload{
+				{Name: "page", Type: "INTEGER"},
+				{Name: "offset", Type: "INTEGER"},
+				{Name: "limit", Type: "INTEGER"},
+			},
+			Rows: [][]plugindriver.CellPayload{{
+				{Kind: "int", Int: int64(bp.Page)},
+				{Kind: "int", Int: int64(bp.Offset)},
+				{Kind: "int", Int: int64(bp.Limit)},
+			}},
+			Total: 7,
 		}, "", "")
 	case plugindriver.MethodBrowseCount:
 		send(uint64(7), "", "")

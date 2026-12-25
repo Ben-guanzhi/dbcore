@@ -128,7 +128,9 @@ func TestDialectPagingAndFilters(t *testing.T) {
 		`SELECT * FROM "tpch"."tiny"."orders"`,
 		`WHERE "orderstatus" = ?`,
 		`ORDER BY "orderkey" ASC`,
-		"LIMIT 10 OFFSET 10",
+		// Trino's offset form: `LIMIT 10 OFFSET 10` is rejected by Trino with
+		// "mismatched input 'OFFSET'" (issue #6; measured on Trino 476).
+		"OFFSET 10 ROWS FETCH FIRST 10 ROWS ONLY",
 	} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query is missing %q:\n%s", want, q)
@@ -153,5 +155,21 @@ func TestDialectPagingAndFilters(t *testing.T) {
 func TestQuoteLiteral(t *testing.T) {
 	if got := quoteLiteral("it's"); got != "'it''s'" {
 		t.Fatalf("quote = %q", got)
+	}
+}
+
+// TestLimitOffsetForms pins the three paging renders (issue #6): page 1 keeps
+// plain LIMIT, an offset uses Trino's OFFSET ... FETCH FIRST form (Trino 476
+// rejects `LIMIT n OFFSET m`), and a non-positive limit renders nothing.
+func TestLimitOffsetForms(t *testing.T) {
+	d := TrinoDialect{}
+	if got := d.LimitOffset(10, 0); got != "LIMIT 10" {
+		t.Errorf("LimitOffset(10, 0) = %q, want %q", got, "LIMIT 10")
+	}
+	if got := d.LimitOffset(10, 10); got != "OFFSET 10 ROWS FETCH FIRST 10 ROWS ONLY" {
+		t.Errorf("LimitOffset(10, 10) = %q, want the OFFSET/FETCH FIRST form", got)
+	}
+	if got := d.LimitOffset(0, 10); got != "" {
+		t.Errorf("LimitOffset(0, 10) = %q, want empty", got)
 	}
 }
