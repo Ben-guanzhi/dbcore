@@ -62,8 +62,22 @@ func (d *ConnDriver) Open(ctx context.Context, params ConnectParams) (string, st
 }
 
 // CloseConn drops one connection.
+//
+// The kernel spelling goes out first: "close" is process-wide shutdown
+// (os.Exit(0)) in a kernel-style plugin — sending it to drop one connection
+// would kill every other connection on the same process. "closeConn" is the
+// per-connection call both kernel-style plugins answer.
+//
+// The fynequery name is the fallback, and only when the plugin does not know
+// "closeConn": a deployed fynequery-era binary routes "close" per
+// CloseParams.ConnID, so the fallback still drops exactly one connection. Any
+// other error returns as-is — escalating it into a name kernel-style plugins
+// treat as shutdown would turn a failed close into a process kill.
 func (d *ConnDriver) CloseConn(ctx context.Context, connID string) error {
-	_, err := d.callConn(ctx, connMethodClose, ConnRef{ConnID: connID})
+	_, err := d.proc.call(ctx, MethodCloseConn, ConnRef{ConnID: connID})
+	if err != nil && isUnknownMethod(err) {
+		_, err = d.proc.call(ctx, connMethodClose, ConnRef{ConnID: connID})
+	}
 	if err == nil {
 		d.mu.Lock()
 		delete(d.conns, connID)
@@ -179,7 +193,9 @@ func (d *ConnDriver) AsKV() (dbcore.KVDriver, bool)   { return nil, false }
 // The host sends the fynequery name first and falls back to the kernel name: the
 // kernel's own host (and any plugin written for it) speaks the kernel names, so a
 // call is retried under the other spelling when the first answers "unknown
-// method". One plugin, either vocabulary.
+// method". One plugin, either vocabulary. The one exception is close (see
+// CloseConn): its two spellings are not interchangeable, so the kernel name
+// goes first there and the fallback only fires on unknown-method.
 const (
 	connMethodOpen    = "open"
 	connMethodClose   = "close"
@@ -205,9 +221,13 @@ const (
 
 // connFallbacks maps a fynequery method name onto the kernel's equivalent, used
 // when a plugin answers "unknown method".
+//
+// "close" is deliberately absent: the two spellings carry different semantics
+// (closeConn drops one connection; "close" is process-wide shutdown in a
+// kernel-style plugin), so CloseConn sends the kernel name first and falls back
+// only on unknown-method rather than joining this map.
 var connFallbacks = map[string]string{
 	connMethodOpen:    MethodOpen,
-	connMethodClose:   MethodCloseConn,
 	connMethodTables:  MethodListConnTables,
 	connMethodColumns: MethodListConnColumns,
 	connMethodQuery:   MethodConnQuery,
