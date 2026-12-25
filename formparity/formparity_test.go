@@ -96,7 +96,10 @@ func availableForms(t *testing.T) []formRunner {
 	}
 
 	// cgo / wasm：构建面由 v5 #4 提供；产物路径通过环境变量注入。
-	for _, f := range []struct{ form Form; env string }{
+	for _, f := range []struct {
+		form Form
+		env  string
+	}{
 		{FormCGO, "DBCORE_CGO_LIB"},
 		{FormWASM, "DBCORE_WASM_MODULE"},
 	} {
