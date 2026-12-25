@@ -160,6 +160,13 @@ type ConnQueryResult struct {
 // but the host must not silently drop a non-empty filter — that would return
 // rows the caller did not ask for. The plugin returns ERR_NOT_SUPPORTED when
 // it receives filter/sort/after it cannot apply.
+//
+// Page and Offset are the paging leg (issue #6): without them every request
+// read page 1 and a browse loop silently repeated the first page. Page is the
+// 1-based page the caller asked for (a plugin with its own page math uses it
+// directly); Offset is the row count to skip when the keyset cursor is not in
+// play — the host computes it as (Page-1)*Limit. Both are omitempty so a
+// plugin that predates them sees the exact payload it always saw.
 type ConnBrowseParams struct {
 	ConnID string        `json:"connId"`
 	Table  string        `json:"table"`
@@ -167,6 +174,8 @@ type ConnBrowseParams struct {
 	Filter []FilterArg   `json:"filter,omitempty"`
 	Sort   []SortArg     `json:"sort,omitempty"`
 	After  []CellPayload `json:"after,omitempty"`
+	Page   int           `json:"page,omitempty"`
+	Offset int           `json:"offset,omitempty"`
 }
 
 // ConnCreateDBParams creates a database or schema.

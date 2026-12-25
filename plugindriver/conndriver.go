@@ -418,18 +418,30 @@ func (c *Conn) CreateTableSQL(ctx context.Context, schema, table string) (string
 
 func (c *Conn) BrowseRows(ctx context.Context, schema, table string, req *dbcore.TableRowsRequest) (*dbcore.TableRowsResult, error) {
 	limit := 0
+	page := 0
 	if req != nil {
 		limit = req.PageSize
+		page = req.Page
 	}
 	// P1-1 回归：Filter/Sort/After 必须翻译进 ConnBrowseParams 下发，
 	// 不能静默丢弃。旧写法只传 Limit，调用方构造的过滤条件被忽略，
 	// 插件返回未过滤的行——用户看到自己没要求的数据。
+	//
+	// Page/Offset carry the paging leg (issue #6): without them every request
+	// read page 1 and a browse loop silently repeated the first page. The
+	// offset rule mirrors AppendSortLimit — a keyset request (one cursor, one
+	// sort key) skips by cursor, not by row count, so no offset is sent and
+	// the plugin cannot double-apply it.
 	params := ConnBrowseParams{
 		ConnID: c.connID,
 		Table:  table,
 		Limit:  limit,
+		Page:   page,
 	}
 	if req != nil {
+		if page > 1 && !(len(req.After) == 1 && len(req.Sort) == 1) {
+			params.Offset = (page - 1) * limit
+		}
 		for _, key := range req.Sort {
 			params.Sort = append(params.Sort, SortArg{Column: key.Column, Desc: key.Desc})
 		}
