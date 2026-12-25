@@ -105,6 +105,55 @@ func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
 		send(nil, "", "")
 	case plugindriver.MethodPing:
 		send("pong", "", "")
+	case plugindriver.MethodOpen:
+		// One connection per Open, id derived from the name so a test can read
+		// the id back through the metadata channels' connId param.
+		var p struct {
+			Name string ` + "`json:\"name\"`" + `
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		id := "c1"
+		if p.Name != "" {
+			id = "id-" + p.Name
+		}
+		send(plugindriver.OpenResult{ConnID: id, Server: "Fake"}, "", "")
+	case plugindriver.MethodConnIndexes, plugindriver.MethodConnForeignKeys:
+		// The structure-metadata channels (issue #4). The params are echoed back
+		// into the answer so the test can prove {connId, schema, name} travelled.
+		var p struct {
+			ConnID string ` + "`json:\"connId\"`" + `
+			Schema string ` + "`json:\"schema\"`" + `
+			Name   string ` + "`json:\"name\"`" + `
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.ConnID == "" {
+			// What the deployed plugin does without a connection id: refuse.
+			send(nil, "unknown connection", "ERR_INVALID_ARG")
+			return
+		}
+		if os.Getenv("FAKE_NO_META") == "1" {
+			// A plugin that predates the metadata channels.
+			send(nil, "unknown method "+req.Method, dbcore.ErrCodeNotSupported)
+			return
+		}
+		if req.Method == plugindriver.MethodConnIndexes {
+			send([]dbcore.IndexInfo{{
+				Name:    p.Schema + "." + p.Name,
+				Kind:    dbcore.IndexKindUnique,
+				Unique:  true,
+				Columns: []string{"a", "b"},
+				Method:  p.ConnID,
+			}}, "", "")
+			return
+		}
+		send([]dbcore.ForeignKeyInfo{{
+			Name:       "fk_" + p.Name,
+			Columns:    []string{"a"},
+			RefSchema:  p.Schema,
+			RefTable:   "t2",
+			RefColumns: []string{"id"},
+			OnDelete:   dbcore.FKActionCascade,
+		}}, "", "")
 	case plugindriver.MethodClose:
 		// The polite-close test marks receipt through a file: Close() used to
 		// flip its closed flag before sending, so this branch never ran.
