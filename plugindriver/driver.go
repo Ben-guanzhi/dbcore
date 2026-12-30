@@ -302,7 +302,7 @@ func (d *Driver) call(ctx context.Context, method string, params interface{}) (j
 		// the plugin while the statement is in flight; a plugin that predates
 		// the cancel method answers "unknown method" and the statement runs to
 		// completion exactly as before.
-		d.abandonNotify(method, raw)
+		d.abandonNotify(id, raw)
 		return nil, ctx.Err()
 	case resp := <-ch:
 		if resp.Error != "" {
@@ -313,15 +313,17 @@ func (d *Driver) call(ctx context.Context, method string, params interface{}) (j
 }
 
 // abandonNotify tells the plugin one of its in-flight requests was given up on
-// by the host, so it can cancel the statement's context. The connection id is
-// sniffed from the abandoned request's own params — every connection-oriented
-// call carries it, and the statement-oriented kernel protocol is one
-// connection per process (an empty connId means "the process's only
-// connection", which the plugin-side Cancel treats as its own no-op error
-// path). Best-effort on both sides: a short deadline, both vocabularies
-// (fynequery's "cancel" first, the kernel's "connCancel" fallback), and a
-// plugin that predates the method just answers unknown-method.
-func (d *Driver) abandonNotify(method string, raw json.RawMessage) {
+// by the host, so it can cancel the statement's context. requestID is the
+// abandoned request's own wire id; a plugin that keys per-request cancels by
+// it (viva-sqlplugin) cancels exactly that call and never a sibling. The
+// connection id is sniffed from the abandoned request's own params — every
+// connection-oriented call carries it, and the statement-oriented kernel
+// protocol is one connection per process (an empty connId means "the
+// process's only connection"). Best-effort on both sides: a short deadline,
+// both vocabularies (fynequery's "cancel" first; the kernel's "connCancel"
+// when the plugin answers unknown-method), and a plugin that predates the
+// method just answers unknown-method.
+func (d *Driver) abandonNotify(requestID int64, raw json.RawMessage) {
 	connID := ""
 	if len(raw) > 0 {
 		var sniff struct {
@@ -334,10 +336,14 @@ func (d *Driver) abandonNotify(method string, raw json.RawMessage) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), cancelNotifyGrace)
 		defer cancel()
-		params := map[string]string{"connId": connID}
-		if _, err := d.call(ctx, "cancel", params); err != nil && !isUnknownMethod(err) {
-			// Try the kernel spelling; the first word failed for a reason
-			// other than vocabulary (e.g. the plugin exited mid-call).
+		params := struct {
+			ConnID    string `json:"connId"`
+			RequestID int64  `json:"requestId"`
+		}{connID, requestID}
+		if _, err := d.call(ctx, "cancel", params); err != nil && isUnknownMethod(err) {
+			// The plugin speaks only the kernel vocabulary (viva-sqlplugin,
+			// consoleplugin): retry under the kernel name, exactly as
+			// connFallbacks does for every other connection-oriented method.
 			_, _ = d.call(ctx, MethodConnCancel, params)
 		}
 	}()

@@ -7,10 +7,12 @@ package plugindriver_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +45,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -115,10 +118,18 @@ func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
 
 	switch req.Method {
 	case "cancel", plugindriver.MethodConnCancel:
-		// The host's abandon notification. Record it and let the hung
-		// statement observe the marker.
+		// The host's abandon notification. FAKE_NO_CANCEL=1 makes the plugin
+		// speak the kernel vocabulary only (like viva-sqlplugin and
+		// consoleplugin): "cancel" is an unknown method, so the host must
+		// retry under connCancel. Record the method and params so the test can
+		// prove which spelling arrived and that requestId names the abandoned
+		// request.
+		if req.Method == "cancel" && os.Getenv("FAKE_NO_CANCEL") == "1" {
+			send(nil, "unknown method "+req.Method, dbcore.ErrCodeNotSupported)
+			return
+		}
 		if p := os.Getenv("FAKE_CANCEL_MARKER"); p != "" {
-			_ = os.WriteFile(p, []byte("ok"), 0o644)
+			_ = os.WriteFile(p, []byte(req.Method+"\n"+string(req.Params)), 0o644)
 		}
 		send(nil, "", "")
 	case plugindriver.MethodPing:
@@ -206,7 +217,7 @@ func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
 		// its own. When a cancel arrives the marker file records it and this
 		// hung call is failed — the wire shape a real plugin's Cancel
 		// produces by cancelling the statement's context.
-		hangUntilCancelled(send)
+		hangUntilCancelled(req.ID, send)
 	case plugindriver.MethodListSchemas:
 		send([]string{"main"}, "", "")
 	case plugindriver.MethodExecute:
@@ -219,7 +230,7 @@ func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
 		if args.SQL == "SELECT slow" {
 			// The single-shot abandon test: a statement that only ends when
 			// the host's cancel notification arrives.
-			hangUntilCancelled(send)
+			hangUntilCancelled(req.ID, send)
 			return
 		}
 		if len(args.Args) > 0 && args.Args[0].Kind == "text" && args.Args[0].Text == "unsupported" {
@@ -315,9 +326,9 @@ func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
 // hangUntilCancelled simulates a statement that only the host's cancel can
 // stop: it writes the hang marker, waits for the cancel marker, then fails the
 // call with the plugin's cancellation text.
-func hangUntilCancelled(send func(result interface{}, errText, code string)) {
+func hangUntilCancelled(reqID int64, send func(result interface{}, errText, code string)) {
 	if p := os.Getenv("FAKE_HANG_MARKER"); p != "" {
-		_ = os.WriteFile(p, []byte("ok"), 0o644)
+		_ = os.WriteFile(p, []byte(strconv.FormatInt(reqID, 10)), 0o644)
 	}
 	cancelMarker := os.Getenv("FAKE_CANCEL_MARKER")
 	deadline := time.Now().Add(10 * time.Second)
@@ -748,6 +759,75 @@ func TestAbandonedCallNotifiesPlugin(t *testing.T) {
 	// The plugin recorded the cancel: the notification crossed the wire.
 	waitMarker(t, hangMarker, 5*time.Second)
 	waitMarker(t, cancelMarker, 5*time.Second)
+	assertCancelNamesRequest(t, hangMarker, cancelMarker, "cancel")
+}
+
+// assertCancelNamesRequest proves the cancel notification named the abandoned
+// request's own wire id (so a per-request plugin cancels that call and never a
+// sibling) and that the plugin saw the vocabulary the test expects.
+func assertCancelNamesRequest(t *testing.T, hangMarker, cancelMarker, wantMethod string) {
+	t.Helper()
+	hangBytes, err := os.ReadFile(hangMarker)
+	if err != nil {
+		t.Fatalf("read hang marker: %v", err)
+	}
+	wantID, err := strconv.ParseInt(string(hangBytes), 10, 64)
+	if err != nil {
+		t.Fatalf("hang marker %q is not the request id: %v", hangBytes, err)
+	}
+	raw, err := os.ReadFile(cancelMarker)
+	if err != nil {
+		t.Fatalf("read cancel marker: %v", err)
+	}
+	method, params, ok := strings.Cut(string(raw), "\n")
+	if !ok {
+		t.Fatalf("cancel marker %q has no method line", raw)
+	}
+	if method != wantMethod {
+		t.Fatalf("cancel arrived as %q, want %q", method, wantMethod)
+	}
+	var got struct {
+		ConnID    string `json:"connId"`
+		RequestID int64  `json:"requestId"`
+	}
+	if err := json.Unmarshal([]byte(params), &got); err != nil {
+		t.Fatalf("cancel params %q: %v", params, err)
+	}
+	if got.RequestID != wantID {
+		t.Fatalf("cancel names requestId %d, abandoned request was %d", got.RequestID, wantID)
+	}
+}
+
+// A plugin that speaks only the kernel vocabulary (viva-sqlplugin,
+// consoleplugin) answers "cancel" with unknown method. The host must retry
+// under connCancel — the same fallback connFallbacks applies everywhere else —
+// and the retry must still name the abandoned request.
+func TestAbandonedCallFallsBackToConnCancel(t *testing.T) {
+	binary := buildFakePlugin(t)
+	hangMarker := filepath.Join(t.TempDir(), "hang-started")
+	cancelMarker := filepath.Join(t.TempDir(), "cancel-received")
+	t.Setenv("FAKE_HANG_MARKER", hangMarker)
+	t.Setenv("FAKE_CANCEL_MARKER", cancelMarker)
+	t.Setenv("FAKE_NO_CANCEL", "1")
+
+	drv, err := plugindriver.Start(context.Background(), binary, nil)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer drv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		cancel()
+	}()
+	if _, err := drv.Execute(ctx, "SELECT slow"); err == nil {
+		t.Fatal("the abandoned call must fail with the context error")
+	}
+
+	waitMarker(t, hangMarker, 5*time.Second)
+	waitMarker(t, cancelMarker, 5*time.Second)
+	assertCancelNamesRequest(t, hangMarker, cancelMarker, plugindriver.MethodConnCancel)
 }
 
 // The streaming path notifies the same way: a consumer that stops reading
@@ -779,4 +859,5 @@ func TestAbandonedStreamNotifiesPlugin(t *testing.T) {
 
 	waitMarker(t, hangMarker, 5*time.Second)
 	waitMarker(t, cancelMarker, 5*time.Second)
+	assertCancelNamesRequest(t, hangMarker, cancelMarker, "cancel")
 }
