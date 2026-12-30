@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "comment": "追加式执行历史契约（P11）。字段与 L0 workspace-spec/schema/history.schema.json 逐一对齐（camelCase）：schemaVersion/timestamp/origin/purpose/sql 必填，origin 只允许 user/app——未指明来源的执行不写历史。本地 NDJSON 追加、只追加不改写、1 MiB 到顶即停、不上传。本文件随内核版本化，各宿主按相对路径读取。",
+  "storage": {
+    "format": "ndjson",
+    "default_file": "history.ndjson",
+    "max_bytes": 1048576
+  },
+  "required_fields": ["schemaVersion", "timestamp", "origin", "purpose", "sql"],
+  "origins": ["user", "app"],
+  "outcomes": ["success", "failure", "rejected"]
+}

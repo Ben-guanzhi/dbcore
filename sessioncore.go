@@ -186,7 +186,10 @@ func (s *SessionCore) DeleteRow(ctx context.Context, table string, pk map[string
 	if len(pk) == 0 {
 		return fmt.Errorf("delete needs a primary key")
 	}
-	stmt, args := buildDelete(s.dialect, table, pk)
+	stmt, args, err := buildDelete(s.dialect, table, pk)
+	if err != nil {
+		return err
+	}
 	return execAffectOne(ctx, s, stmt, args)
 }
 
@@ -308,9 +311,16 @@ func buildInsert(d Dialect, table string, values map[string]Value) (string, []Va
 		") VALUES (" + strings.Join(holders, ", ") + ")", args
 }
 
-func buildDelete(d Dialect, table string, pk map[string]Value) (string, []Value) {
+// buildDelete renders a primary-key delete. The statement shape lives in
+// DeleteRows — the single point shared with sqltext.DeleteRows (P14 收口) —
+// while the predicate stays here in the dialect's placeholder DSL.
+func buildDelete(d Dialect, table string, pk map[string]Value) (string, []Value, error) {
 	where, args := wherePK(d, pk, 0)
-	return "DELETE FROM " + d.QuoteIdent(table) + " WHERE " + where, args
+	stmt, err := DeleteRows(d.QuoteIdent(table), where)
+	if err != nil {
+		return "", nil, err
+	}
+	return stmt, args, nil
 }
 
 // wherePK renders the primary-key predicate. A NULL key column is addressed
@@ -392,7 +402,10 @@ func (s *SessionCore) ApplyBatch(ctx context.Context, req BatchRequest) error {
 		if len(pk) == 0 {
 			return fmt.Errorf("batch delete needs a primary key")
 		}
-		q, a := buildDelete(s.dialect, req.Table, pk)
+		q, a, err := buildDelete(s.dialect, req.Table, pk)
+		if err != nil {
+			return err
+		}
 		stmts = append(stmts, batchStmt{q, a, true, false})
 	}
 	for _, vals := range req.Inserts {
