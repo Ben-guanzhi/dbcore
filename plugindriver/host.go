@@ -138,7 +138,7 @@ func (d *Driver) CallStream(
 			// the plugin is still walking its cursor: tell it, exactly as the
 			// single-shot call() does, so the plugin-side statement aborts
 			// instead of streaming into an abandoned pipe.
-			d.abandonNotify(method, raw)
+			d.abandonNotify(id, raw)
 			return ctx.Err()
 		}
 	}
