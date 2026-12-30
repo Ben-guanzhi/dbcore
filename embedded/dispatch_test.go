@@ -48,10 +48,10 @@ func TestDispatchRejectsPureViolation(t *testing.T) {
 
 func TestHandshakeDescribesABI(t *testing.T) {
 	var doc struct {
-		AbiVersion      int `json:"abiVersion"`
-		MinAbiVersion   int `json:"minAbiVersion"`
+		AbiVersion       int    `json:"abiVersion"`
+		MinAbiVersion    int    `json:"minAbiVersion"`
 		CapabilityDigest string `json:"capabilityDigest"`
-		Exports         []struct {
+		Exports          []struct {
 			Symbol     string `json:"symbol"`
 			Capability string `json:"capability"`
 			Pure       bool   `json:"pure"`

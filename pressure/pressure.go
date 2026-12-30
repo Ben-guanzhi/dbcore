@@ -13,16 +13,16 @@ import (
 
 // Event 是单条压力证据事件（镜像 schema/evolution-pressure.json 形状）。
 type Event struct {
-	EventID         string    `json:"event_id"`
-	OccurredAt      string    `json:"occurred_at"`
-	Layer           string    `json:"layer"`
-	Capability      string    `json:"capability"`
-	Category        string    `json:"category"`
-	Scenario        string    `json:"scenario"`
-	Cost            string    `json:"cost"`
-	EvidenceRef     string    `json:"evidence_ref"`
-	Status          string    `json:"status"`
-	FirstSeenAt     string    `json:"first_seen_at"`
+	EventID     string `json:"event_id"`
+	OccurredAt  string `json:"occurred_at"`
+	Layer       string `json:"layer"`
+	Capability  string `json:"capability"`
+	Category    string `json:"category"`
+	Scenario    string `json:"scenario"`
+	Cost        string `json:"cost"`
+	EvidenceRef string `json:"evidence_ref"`
+	Status      string `json:"status"`
+	FirstSeenAt string `json:"first_seen_at"`
 }
 
 // sink 是可选的外部存储（本地文件/上报），nil = 仅内存（默认关闭采集）。
@@ -85,13 +85,13 @@ func (c *Collector) Count() int {
 
 // Category 枚举（镜像 schema）。
 const (
-	CategoryBypass                   = "bypass"
-	CategoryCoupling                 = "coupling"
-	CategoryInsufficientContract     = "insufficient-contract"
-	CategoryScenarioGap              = "scenario-gap"
-	StatusPending                    = "pending"
-	StatusMeasured                   = "measured"
-	StatusRecorded                   = "recorded"
+	CategoryBypass               = "bypass"
+	CategoryCoupling             = "coupling"
+	CategoryInsufficientContract = "insufficient-contract"
+	CategoryScenarioGap          = "scenario-gap"
+	StatusPending                = "pending"
+	StatusMeasured               = "measured"
+	StatusRecorded               = "recorded"
 )
 
 // CategoryLiteral 返回与 schema 枚举值一致的稳定串。
