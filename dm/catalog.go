@@ -31,8 +31,14 @@ import (
 // stays one code path: name, type, nullable, default, pk flag, comment, column id,
 // identity flag. The identity slot is the literal 0.
 func columnsRecipe(schema, table string) string {
-	s := sqltext.QuotedLiteral("oracle", strings.ToUpper(schema))
-	t := sqltext.QuotedLiteral("oracle", strings.ToUpper(table))
+	// Pass the identifiers through verbatim: DM8 stores quoted names
+	// case-sensitively, exactly like Oracle, and callers hand back the stored
+	// spelling that ListTables returned. Unconditionally upper-casing made
+	// ListColumns find nothing for tables created with quoted lowercase names
+	// (the dictionary holds "zz_ddl", the query asked for 'ZZ_DDL'), while
+	// ListIndexes in the same driver matched fine — the two paths disagreed.
+	s := sqltext.QuotedLiteral("oracle", schema)
+	t := sqltext.QuotedLiteral("oracle", table)
 	return `SELECT c.COLUMN_NAME, c.DATA_TYPE ||
 		CASE
 			WHEN c.DATA_TYPE IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR','RAW','VARCHAR') THEN
