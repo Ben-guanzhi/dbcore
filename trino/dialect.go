@@ -33,6 +33,11 @@ func (TrinoDialect) Placeholder(idx int) string { return "?" }
 func (TrinoDialect) TypeName(col dbcore.ColumnInfo) string { return col.Type }
 
 // LimitOffset renders paging.
+//
+// The offset form is OFFSET ... ROWS FETCH FIRST ... ROWS ONLY: Trino rejects
+// `LIMIT n OFFSET m` with "mismatched input 'OFFSET'" (measured on Trino 476;
+// also VivaStudio docs/dialect-facts.md §8.2). LIMIT alone stays valid and is
+// the page-1 form.
 func (TrinoDialect) LimitOffset(limit, offset int) string {
 	if limit <= 0 {
 		return ""
@@ -40,7 +45,7 @@ func (TrinoDialect) LimitOffset(limit, offset int) string {
 	if offset <= 0 {
 		return fmt.Sprintf("LIMIT %d", limit)
 	}
-	return fmt.Sprintf("LIMIT %d OFFSET %d", limit, offset)
+	return fmt.Sprintf("OFFSET %d ROWS FETCH FIRST %d ROWS ONLY", offset, limit)
 }
 
 // BuildRowsQuery renders the page statement. spec is "catalog" or

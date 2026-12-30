@@ -21,6 +21,7 @@ package trino
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -163,6 +164,22 @@ func TestTrinoLiveColumnsAndBrowsing(t *testing.T) {
 	}
 	if !page.TotalFound || page.Total != total {
 		t.Fatalf("page total = %d (found=%v), count = %d", page.Total, page.TotalFound, total)
+	}
+
+	// Issue #6's regression on a real coordinator: page 2 must be a different
+	// window of rows. Before the fix the dialect rendered `LIMIT n OFFSET m`,
+	// which Trino 476 rejects ("mismatched input 'OFFSET'"), so this call is
+	// also the live proof of the OFFSET ... FETCH FIRST form — a revert to
+	// the rejected spelling fails here immediately.
+	page2, err := drv.BrowseRows(ctx, catSchema, table, &dbcore.TableRowsRequest{Page: 2, PageSize: 3})
+	if err != nil {
+		t.Fatalf("BrowseRows page 2: %v", err)
+	}
+	if len(page2.Rows) == 0 {
+		t.Fatal("page 2 has no rows on a table with more than one page")
+	}
+	if fmt.Sprint(page2.Rows[0]) == fmt.Sprint(page.Rows[0]) {
+		t.Fatalf("page 2 starts with page 1's first row: the offset did not travel")
 	}
 
 	// A filter narrows both the page and the count.
