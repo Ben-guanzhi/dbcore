@@ -85,6 +85,24 @@ func main() {
 }
 
 func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
+	// Every method the host actually sends is appended to FAKE_METHOD_LOG as
+	// "method connId" (when the payload names a connection), so a test can prove
+	// which spelling went out, which connection it carried, and that another
+	// call never happened — from the plugin's own view of the wire.
+	if m := os.Getenv("FAKE_METHOD_LOG"); m != "" {
+		var p struct {
+			ConnID string ` + "`json:\"connId\"`" + `
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		line := req.Method
+		if p.ConnID != "" {
+			line += " " + p.ConnID
+		}
+		if f, ferr := os.OpenFile(m, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); ferr == nil {
+			_, _ = f.WriteString(line + "\n")
+			f.Close()
+		}
+	}
 	send := func(result interface{}, errText, code string) {
 		payload, _ := json.Marshal(result)
 		resp := plugindriver.Response{ID: req.ID, Result: payload, Error: errText, Code: code}
@@ -105,6 +123,39 @@ func reply(out *bufio.Writer, wmu *sync.Mutex, req plugindriver.Request) {
 		send(nil, "", "")
 	case plugindriver.MethodPing:
 		send("pong", "", "")
+	case plugindriver.MethodOpen:
+		var p struct{ Database, Name string }
+		_ = json.Unmarshal(req.Params, &p)
+		id := p.Database
+		if id == "" {
+			id = p.Name
+		}
+		if id == "" {
+			id = "c1"
+		}
+		send(plugindriver.OpenResult{ConnID: id, Server: "Fake"}, "", "")
+	case "query", plugindriver.MethodConnQuery:
+		// The statement path on a connection-oriented plugin: answer with one
+		// row so a bound connection can prove it still works after a sibling
+		// was closed.
+		send(plugindriver.ResultPayload{
+			Columns: []plugindriver.ColumnPayload{{Name: "n", Type: "INTEGER"}},
+			Rows:    [][]plugindriver.CellPayload{{{Kind: "int", Int: 1}}},
+		}, "", "")
+	case plugindriver.MethodCloseConn:
+		// Per-connection close, the kernel-style spelling CloseConn sends first.
+		if os.Getenv("FAKE_CLOSECONN_FAIL") == "1" {
+			// A real failure, not a vocabulary gap: the caller must surface it
+			// and must NOT retry under another name.
+			send(nil, "the write-ahead log is full", "")
+			return
+		}
+		if os.Getenv("FAKE_NO_CLOSECONN") == "1" {
+			// A plugin that predates closeConn (fynequery-era vocabulary only).
+			send(nil, "unknown method "+req.Method, dbcore.ErrCodeNotSupported)
+			return
+		}
+		send(nil, "", "")
 	case plugindriver.MethodClose:
 		// The polite-close test marks receipt through a file: Close() used to
 		// flip its closed flag before sending, so this branch never ran.
