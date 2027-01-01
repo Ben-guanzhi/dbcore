@@ -15,6 +15,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -33,18 +35,47 @@ import (
 	"github.com/Ben-guanzhi/dbcore/plugindriver"
 )
 
-const sidecarVersion = "0.1.0"
+const sidecarVersion = "0.2.0"
+
+// bridgeBanner 是 sidecar 的握手自证：在共享 banner（plugindriver）之上
+// 增加可选 binarySha256——启动时对自身可执行文件取哈希并随 banner 上送，
+// Rust 宿主（sqlgpui）拿它与磁盘上的文件哈希比对（P7 attestation）。
+// 加性 JSON 字段，旧宿主解析不受影响。
+type bridgeBanner struct {
+	plugindriver.Banner
+	BinarySha256 string `json:"binarySha256,omitempty"`
+}
+
+// fileSHA256 返回文件内容的 sha256 十六进制摘要。
+func fileSHA256(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
 
 func main() {
 	out := bufio.NewWriter(os.Stdout)
-	banner, _ := json.Marshal(plugindriver.Banner{
-		Proto:         plugindriver.ProtocolName,
-		Version:       plugindriver.ProtocolVersion,
-		Kind:          "dbcore-bridge",
-		Name:          "内核能力桥接 sidecar",
-		PluginVersion: sidecarVersion, // v1 §4：插件版本随 banner 发布
-	})
-	fmt.Fprintf(out, "%s\n", banner)
+	banner := bridgeBanner{
+		Banner: plugindriver.Banner{
+			Proto:         plugindriver.ProtocolName,
+			Version:       plugindriver.ProtocolVersion,
+			Kind:          "dbcore-bridge",
+			Name:          "内核能力桥接 sidecar",
+			PluginVersion: sidecarVersion, // v1 §4：插件版本随 banner 发布
+		},
+	}
+	// 自证失败（极端环境读不到自身文件）只省略字段，不拦启动——
+	// 宿主侧按 fail-closed 处理缺字段，降级到直连路径。
+	if exe, err := os.Executable(); err == nil {
+		if sum, err := fileSHA256(exe); err == nil {
+			banner.BinarySha256 = sum
+		}
+	}
+	raw, _ := json.Marshal(banner)
+	fmt.Fprintf(out, "%s\n", raw)
 	out.Flush()
 
 	in := bufio.NewReader(os.Stdin)

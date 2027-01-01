@@ -6,7 +6,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,5 +88,26 @@ func TestBridgeBadKindErrors(t *testing.T) {
 	})
 	if resp.Error == "" || !strings.Contains(resp.Error, "拨号失败") {
 		t.Fatalf("unknown kind must fail dialing, got %q", resp.Error)
+	}
+}
+
+// TestFileSHA256 钉住 P7 自证哈希的宿主侧另一半：Rust 宿主用同一算法
+// （sha256 文件内容）与 banner 的 binarySha256 比对，算法必须一致。
+func TestFileSHA256(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "artifact.bin")
+	if err := os.WriteFile(path, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fileSHA256(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.Sum256([]byte("abc"))
+	if got != hex.EncodeToString(want[:]) {
+		t.Fatalf("fileSHA256 = %s, want %s", got, hex.EncodeToString(want[:]))
+	}
+	if _, err := fileSHA256(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing file must error, not hash the empty string")
 	}
 }
